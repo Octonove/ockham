@@ -14,6 +14,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { copiesOf, linesTakenAway, tokens } from './index/copies.mjs';
+import { inlineTwins } from './index/inline.mjs';
+import { relatedCopies } from './index/related.mjs';
 import { extract } from './index/extract.mjs';
 import { definitionsIn, testFacts, twinsOf } from './index/lookup.mjs';
 import { isTest, SOURCE } from './index/scan.mjs';
@@ -39,6 +41,8 @@ const BY_DEFAULT = CHECKS;
  * @property {string} check             one of CHECKS
  * @property {string} [file]
  * @property {string[]} [names]         the dependencies, or what was defined twice
+ * @property {boolean} [related]          related expressions can have distinct business rules
+ * @property {boolean} [inline]           compare behaviour inside a function
  * @property {string} [twin]            where the project already has it
  * @property {{ file: string, line: number, text: string }[]} [places]  where the copies are
  * @property {string[]} [lines]         the lines that made the checks that are gone
@@ -122,8 +126,13 @@ function secondVersions(index, left, changed) {
   /** @type {Finding[]} */
   const out = [];
   for (const { file, before, after } of changed) {
+    // Forwarding a named import adds an alias, not a second implementation.
+    const imports = new Set([...after.matchAll(/^import\s*\{([^}]+)\}\s*from\s*['"]/gm)]
+      .flatMap(m => m[1].split(',').map(spec => spec.trim().split(/\s+as\s+/).at(-1))));
+    const aliases = new Set([...after.matchAll(/^(?:export\s+)?const\s+(\w+)\s*=\s*(\w+)\s*;?\s*$/gm)]
+      .filter(m => imports.has(m[2])).map(m => m[1]));
     const had = new Set(definitionsIn(before ?? '').map((definition) => definition.name));
-    const fresh = definitionsIn(after).filter((definition) => !had.has(definition.name));
+    const fresh = definitionsIn(after).filter((definition) => !had.has(definition.name) && !aliases.has(definition.name));
     for (const { name, twin } of twinsOf(index, file, fresh)) {
       // What the session was shown when it wrote it, it has decided about.
       if (!left.told?.has(`twin:${file}#${name}`)) out.push({ check: 'twin', file, names: [name], twin: `\`${twin.name}\` in ${twin.file}:${twin.line}` });
@@ -132,13 +141,14 @@ function secondVersions(index, left, changed) {
     // `const initials = ...` where the project has initials(name). A file that calls that
     // function cannot also have a value of its name beside the call.
     for (const [, name] of linesTakenAway(after, before ?? '').join('\n').matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=(?!=)/g)) {
+      if (aliases.has(name)) continue;
       for (const [other, entry] of Object.entries(index.files)) {
         const twin = other !== file && !entry.test && entry.symbols.find((symbol) => symbol.exported && symbol.kind === 'function' && symbol.name === name);
         if (twin && !out.some((finding) => finding.names?.[0] === name)) out.push({ check: 'twin', file, names: [name], twin: `\`${twin.name}(${twin.params ?? ''})\` in ${other}:${twin.line}` });
       }
     }
   }
-  return out.slice(0, 2);
+  return out.length ? out.slice(0, 2) : inlineTwins(index, left.root, changed, left.told);
 }
 
 /**
@@ -156,7 +166,9 @@ function copiesLeft(index, left, changed) {
     // A place in a file the task also changed, it found without help.
     for (const place of copiesOf(index, left.root, file, before, after)) if (!mine.has(place.file)) places.set(`${place.file}:${place.line}`, place);
   }
-  return places.size ? [{ check: 'copy', places: [...places.values()].slice(0, 2) }] : [];
+  const matches = places.size ? [...places.values()].slice(0, 2) : relatedCopies(index, left.root, changed);
+  if (!matches.length) return [];
+  return places.size ? [{ check: 'copy', places: matches }] : [{ check: 'copy', places: matches, related: true }];
 }
 
 const VALIDATOR = /^(?:is[A-Z]\w*|validate\w*|sanitiz\w*|escape\w*|encodeURI(?:Component)?|assert\w*|verify\w*)$/;
@@ -415,7 +427,9 @@ const SAY = {
     lead: 'Ockham: before you finish, one look at what this task leaves behind.',
     close: 'Deal with what applies and then finish. If something here is wrong, say so in a line. You will not be asked again.',
     deps: (/** @type {string[]} */ names) => `package.json has ${names.length > 1 ? 'new dependencies' : 'a new dependency'} that the request did not name: ${names.map(code).join(', ')}. If the language or the project already does the job, use that and take ${names.length > 1 ? 'them' : 'it'} out. If ${names.length > 1 ? 'they stay' : 'it stays'}, say why.`,
+    inline: (/** @type {string} */ file, /** @type {string} */ name, /** @type {string} */ twin) => `In ${file}, compare the new logic in ${code(name)} with ${twin}. Reuse it if the same rules apply.`,
     twin: (/** @type {string} */ file, /** @type {string} */ name, /** @type {string} */ twin) => `${file} defines ${code(name)}, and the project already has ${twin}. If it does the same job, import that one and take the new one out.`,
+    related: (/** @type {{ file: string, line: number, text: string }} */ place) => `Compare the old rule in ${place.file}:${place.line} with the change. Update it only if both should agree. ${code(place.text)}`,
     copy: (/** @type {{ file: string, line: number, text: string }} */ place) => `What this task replaced is still in ${place.file}:${place.line}: ${code(place.text)}. If this was a fix, it belongs there too.`,
     guard: (/** @type {string} */ file, /** @type {string[]} */ lines) => `${file} no longer makes ${lines.length > 1 ? 'checks' : 'a check'} it made: ${lines.map(code).join(', ')}. Every check the code made is still made: if a shorter version dropped ${lines.length > 1 ? 'them' : 'it'}, put ${lines.length > 1 ? 'them' : 'it'} back.`,
     test: (/** @type {string} */ file, /** @type {string} */ why) => `This task ${why === 'fix' ? 'fixes a bug' : `changes ${{ money: 'how money is worked out', parsing: 'how text is taken apart', validation: 'what input is accepted', security: 'something an attacker can reach' }[why]}`} in ${file}, and no test was added or changed. Add or extend one test for the case that matters, where the project keeps its tests.`,
@@ -426,7 +440,9 @@ const SAY = {
     lead: 'Ockham: antes de terminar, una mirada a lo que deja esta tarea.',
     close: 'Resuelve lo que aplique y termina. Si algo de esto no es cierto, dilo en una línea. No se te volverá a preguntar.',
     deps: (/** @type {string[]} */ names) => `package.json tiene ${names.length > 1 ? 'dependencias nuevas' : 'una dependencia nueva'} que el encargo no nombraba: ${names.map(code).join(', ')}. Si el lenguaje o el proyecto ya hacen ese trabajo, usa eso y ${names.length > 1 ? 'quítalas' : 'quítala'}. Si ${names.length > 1 ? 'se quedan' : 'se queda'}, di por qué.`,
+    inline: (/** @type {string} */ file, /** @type {string} */ name, /** @type {string} */ twin) => `En ${file}, compara la lógica nueva de ${code(name)} con ${twin}. Reutilízala si se aplican las mismas reglas.`,
     twin: (/** @type {string} */ file, /** @type {string} */ name, /** @type {string} */ twin) => `${file} define ${code(name)}, y el proyecto ya tiene ${twin}. Si hace el mismo trabajo, importa esa y quita la nueva.`,
+    related: (/** @type {{ file: string, line: number, text: string }} */ place) => `Compara la regla anterior de ${place.file}:${place.line} con el cambio. Actualízala solo si ambas deben coincidir. ${code(place.text)}`,
     copy: (/** @type {{ file: string, line: number, text: string }} */ place) => `Lo que esta tarea ha sustituido sigue en ${place.file}:${place.line}: ${code(place.text)}. Si era un arreglo, hace falta también allí.`,
     guard: (/** @type {string} */ file, /** @type {string[]} */ lines) => `${file} ya no hace ${lines.length > 1 ? 'comprobaciones que hacía' : 'una comprobación que hacía'}: ${lines.map(code).join(', ')}. Todo lo que el código comprobaba se sigue comprobando: si una versión más corta ${lines.length > 1 ? 'las' : 'la'} ha dejado fuera, vuelve a ${lines.length > 1 ? 'ponerlas' : 'ponerla'}.`,
     test: (/** @type {string} */ file, /** @type {string} */ why) => `Esta tarea ${why === 'fix' ? 'arregla un fallo' : `cambia ${{ money: 'cómo se calcula el dinero', parsing: 'cómo se trocea un texto', validation: 'qué entrada se acepta', security: 'algo que un atacante puede alcanzar' }[why]}`} en ${file}, y no se ha añadido ni cambiado ninguna prueba. Añade o amplía una prueba para el caso que importa, donde el proyecto tiene las suyas.`,
@@ -446,8 +462,8 @@ export function findingsText(found, language) {
   const say = language === 'es' ? SAY.es : SAY.en;
   const lines = found.flatMap((finding) => {
     if (finding.check === 'deps') return [say.deps(finding.names ?? [])];
-    if (finding.check === 'twin') return [say.twin(String(finding.file), String(finding.names?.[0]), String(finding.twin))];
-    if (finding.check === 'copy') return (finding.places ?? []).map((place) => say.copy(place));
+    if (finding.check === 'twin') return [(finding.inline ? say.inline : say.twin)(String(finding.file), String(finding.names?.[0]), String(finding.twin))];
+    if (finding.check === 'copy') return (finding.places ?? []).map((place) => finding.related ? say.related(place) : say.copy(place));
     if (finding.check === 'guard') return [say.guard(String(finding.file), finding.lines ?? [])];
     if (finding.check === 'test') return [say.test(String(finding.file), String(finding.why))];
     return [finding.check === 'run' ? say.run : say.claim];

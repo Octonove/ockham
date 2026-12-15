@@ -4,7 +4,9 @@
 
 **Fix the second copy of the bug, too.** A rounding fix in a price label does little good if the checkout still uses the old calculation. Ockham points Claude Code and Codex to the other file and line while the agent edits. It can also flag a new helper that looks like one the project already exports.
 
-**0.2.0** · JavaScript and TypeScript · MIT · Node.js 20+ · No runtime packages
+**0.3.0** · JavaScript and TypeScript · MIT · Node.js 20+ · No runtime packages
+
+**New in 0.3.0.** End checks can now spot an outdated rule even when the code around it differs, and recognise six kinds of inline logic that may belong in a shared helper. On the [same reference cases](docs/checks-0.3.md), detection rose from 15/28 to 28/28. The four checks in that comparison flagged 0/44 correct solutions. These cases guided the changes. Test reminders are scored separately.
 
 Open a folder with several checkouts? The local index now keeps them separate. See [what is excluded](#project-scope), or run [the local diagnostic](#inspect-your-settings) before enabling hooks.
 

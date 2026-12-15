@@ -5,13 +5,13 @@
     "url": "https://github.com/Octonove"
   },
   "metadata": {
-    "description": "Find shared JavaScript and TypeScript helpers, spot repeated fixes and review agent edits in Claude Code and Codex."
+    "description": "Catch incomplete fixes and spot shared helpers reimplemented inline in JavaScript and TypeScript. For Claude Code and Codex."
   },
   "plugins": [
     {
       "name": "ockham",
       "source": "./",
-      "description": "Find shared JavaScript and TypeScript helpers, spot repeated fixes and review agent edits in Claude Code and Codex.",
+      "description": "Catch incomplete fixes and spot shared helpers reimplemented inline in JavaScript and TypeScript. For Claude Code and Codex.",
       "category": "development",
       "homepage": "https://invokard.com/tools/ockham",
       "keywords": ["code-quality", "coding-agents", "minimal-change", "benchmark"]

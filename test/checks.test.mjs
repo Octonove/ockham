@@ -259,3 +259,135 @@ test('what is said has one line for each thing found, in both languages, and not
   assert.match(findingsText(found, 'es'), /dependencia nueva/);
   assert.match(findingsText(found, 'en'), /src\/b\.js:4/);
 });
+
+// Small independent examples. Each changes only one side of a relationship,
+// then swaps the other side for a deliberately similar, unrelated operation.
+const imports = "import { shiftPeriod, readCode } from './calendar.js';\n";
+const shared = {
+  'calendar.js': 'export function shiftPeriod(d, by) { return d + by; }\nexport function readCode(value) { return String(value); }',
+  'view.js': "import { select } from './origin.js';\nimport { groups } from './peer.js';",
+};
+const pairs = [
+  {
+    label: 'numeric argument in a shared call',
+    before: imports + 'export function select(start) {\n  return shiftPeriod(start, 9);\n}',
+    after: imports + 'export function select(start) {\n  return shiftPeriod(start, 7);\n}',
+    peer: imports + 'const cutoff = shiftPeriod(new Date(item.created), 9);',
+    unrelated: "import { shiftPeriod } from './local.js';\nconst cutoff = shiftPeriod(new Date(item.created), 9);",
+  },
+  {
+    label: 'field normalised at one call site',
+    before: imports + 'export function select(rec) {\n  return readCode(rec.serial);\n}',
+    after: imports + 'export function select(rec) {\n  return readCode(rec.serial.toUpperCase());\n}',
+    peer: imports + 'const lookup = readCode(event.serial);',
+    unrelated: imports + 'const lookup = readCode(event.other);',
+  },
+  {
+    label: 'equality inside a predicate',
+    before: 'return rows.some(r => r.alias === user.trim());',
+    after: 'return rows.some(r => r.alias.toUpperCase() === user.trim().toUpperCase());',
+    peer: 'if (rows.some(x => x.alias === query.trim())) trace();',
+    unrelated: 'if (rows.some(x => x.email === query.trim())) trace();',
+  },
+  {
+    label: 'store key transformation',
+    before: 'const tag = badge.trim();\nvisitors.set(tag, person);',
+    after: "const raw = badge.trim();\nconst tag = raw.replace(/-/g, '');\nvisitors.set(tag, person);",
+    peer: 'return visitors.get(badge.trim());',
+    unrelated: 'return employees.get(badge.trim());',
+  },
+  {
+    label: 'boundary in a different control flow',
+    before: 'if (room.capacity >= guests) return true;',
+    after: 'if (room.capacity > guests) return true;',
+    peer: "return room.capacity >= guests ? 'yes' : 'no';",
+    unrelated: "return room.capacity >= staff ? 'yes' : 'no';",
+  },
+  {
+    label: 'limit appearing as expanded arithmetic',
+    before: 'const MAX_AGE = 8 * 3600;\nif (job.age > MAX_AGE) exit();',
+    after: 'const MAX_AGE = 9 * 3600;\nif (job.age > MAX_AGE) exit();',
+    peer: 'const expired = job.age > 8 * 3600;',
+    unrelated: 'const expired = job.age > 8 * 3600 * 24;',
+  },
+  {
+    label: 'slice size and linked page count',
+    before: 'const PER_PAGE = 32;\nconst pos = offset * PER_PAGE;\nreturn data.slice(pos, pos + PER_PAGE);',
+    after: 'const PER_PAGE = 64;\nconst pos = offset * PER_PAGE;\nreturn data.slice(pos, pos + PER_PAGE);',
+    peer: 'export function groups(count) {\n  return Math.ceil(count / 32);\n}',
+    unrelated: 'export function kilograms(weight) {\n  return Math.ceil(weight / 32);\n}',
+  },
+];
+for (const { label, before, after, peer, unrelated } of pairs) {
+  test(`related copies: ${label}`, () => {
+    const run = (/** @type {string} */ other, edited = false) => after_({
+      'origin.js': after, ...(edited ? { 'peer.js': other + '\n// reviewed' } : {}),
+    }, { files: { ...shared, 'origin.js': before, 'peer.js': other }, env: { OCKHAM_CHECKS: 'copy' } });
+    assert.deepEqual(run(peer).flatMap(f => f.places?.map(p => [p.file, p.line])), [['peer.js', peer.split('\n').length - Number(peer.endsWith('\n}'))]]);
+    assert.deepEqual(run(unrelated), []);
+    assert.deepEqual(run('/*\n' + peer + '\n*/'), []);
+    assert.deepEqual(run(peer, true), []);
+  });
+}
+
+const operations = [
+  {
+    name: 'makeKebab', params: 's',
+    body: "return s.toLowerCase().replace(/[^a-z]+/g, '_');",
+    inline: "return item.toLowerCase().replace(/ +/g, '_');",
+    other: "return item.toLowerCase().replace(/ +/g, '-');",
+  },
+  {
+    name: 'priceLabel', params: 'pence',
+    body: 'return `${(pence / 100).toFixed(2)} £`;',
+    inline: 'return `${(pence / 100).toFixed(2)} £`;',
+    other: 'return `${(pence / 100).toFixed(2)} €`;',
+  },
+  {
+    name: 'elapsedLabel', params: 'millis',
+    body: 'return `${Math.floor(millis / 1000)} s ${millis % 1000} ms`;',
+    inline: 'const t = Math.floor(millis / 1000);\nreturn `${t}s ${millis % 1000}ms`;',
+    other: 'const t = Math.floor(millis / 1000);\nreturn `${t}s ${offset % 1000}ms`;',
+  },
+  {
+    name: 'displayDate', params: 'v',
+    body: "return new Date(v).toLocaleDateString('de-DE');",
+    inline: "const [y,m,d] = item.slice(0,10).split('-');\nreturn `${d}.${m}.${y}`;",
+    other: "const [y,m,d] = item.slice(0,10).split('-');\nreturn `${a}.${b}.${c}`;",
+  },
+  {
+    name: 'validMailbox', params: 'str',
+    body: 'return /^.+@.+$/.test(str);',
+    inline: 'if (!/^.+@.+$/i.test(row.address)) return false;',
+    other: 'if (!/^.+#.+$/i.test(row.address)) return false;',
+  },
+  {
+    name: 'retryAsync', params: 'action',
+    body: 'while (true) { try { return await action(); } catch (e) { if (fatal(e)) throw e; } }',
+    inline: 'let err;\nfor (let n = 1; n <= 4; n++) { try { return await read(); } catch (e) { err = e; } }\nthrow err;',
+    other: 'for (let n = 1; n <= 4; n++) { try { await read(n); } catch (e) { throw e; } }',
+  },
+];
+for (const { name, params, body, inline, other } of operations) {
+  test(`inline: compare against ${name} only with fresh, corroborated evidence`, () => {
+    const helper = `export async function ${name}(${params}) {\n  ${body}\n}`;
+    const use = `import { ${name} } from './format.js';\nexport const run = ${name};`;
+    const worker = (/** @type {string} */ code) => `export async function present(item, pence, row, millis) {\n  ${code}\n}`;
+    const run = (code, files = {}, told = new Set()) => after_({ 'job.js': code }, {
+      env: { OCKHAM_CHECKS: 'twin' }, told, files: { 'format.js': helper, 'view.js': use, ...files },
+    });
+    const got = run(worker(inline));
+    assert.deepEqual(got.map(f => f.twin), [`\`${name}\` in format.js:1`]);
+    assert.match(findingsText(got, 'es'), /compara la lógica nueva/);
+    assert.match(findingsText(got, 'en'), /compare the new logic/);
+    assert.deepEqual(run(worker(other)), []);
+    assert.deepEqual(run(worker(inline), { 'format.js': helper.replace(body, 'return false;') }), []);
+    assert.deepEqual(run(worker(inline), { 'job.js': worker(inline) + '\n// old' }), []);
+    assert.deepEqual(run(worker('/*\n' + inline + '\n*/')), []);
+    assert.deepEqual(run(worker('return ' + JSON.stringify(inline) + ';')), []);
+    assert.deepEqual(run(use + '\n' + worker(inline)), []);
+    assert.deepEqual(run(worker(inline), { 'view.js': '' }), []);
+    assert.deepEqual(run(worker(inline), {}, new Set([`twin:job.js#${name}`])), []);
+    assert.deepEqual(run(worker(inline), { 'other.js': helper, 'second.js': use.replace('format.js', 'other.js') }), []);
+  });
+}

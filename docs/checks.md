@@ -2,6 +2,8 @@
 
 What Ockham looks at when a task ends, how each check was shaped before any model was paid for, what real sessions did when they were stopped, and what no check sees.
 
+**Update for 0.3.0.** See the [13 cases and the new reference results](checks-0.3.md). The measurements and timing below describe the original experiment.
+
 ## What ships
 
 When the agent means to stop, the files the task changed are compared with what they were. If something is found, the agent is told and goes on. It is told once ([D19](decisions.md)).
@@ -9,8 +11,8 @@ When the agent means to stop, the files the task changed are compared with what 
 | Check | What it finds | Read from | As shipped |
 |---|---|---|---|
 | `deps` | `package.json` names a dependency that it did not, and the request did not name it | `package.json` when the request arrived and now | on |
-| `twin` | something is defined that another file already exports under that name, or a value is worked out in place and given the very name of a function the project exports | the files the task wrote, and the index | on |
-| `copy` | what the task replaced in one file is still in another | the same, with the finder of [index.md](index.md) | on |
+| `twin` | something is defined that another file already exports under that name, or a value is worked out in place and given the very name of a function the project exports, or [inline behaviour matches a shared helper](checks-0.3.md) | the files the task wrote, and the index | on |
+| `copy` | what the task replaced in one file is still in another | the line matcher in [index.md](index.md) and [related expressions](checks-0.3.md) | on |
 | `guard` | the files the task wrote make fewer checks than they made: a limit, a `throw`, a look at a type, a call that validates or cleans | the files the task wrote, before and now | on |
 | `test` | a fix, or a change that touches money, parsing, validation or security, with no test added or changed | the request, the lines that changed, and whether the project has tests | on; `OCKHAM_TESTS=off` turns it off ([D24](decisions.md)) |
 | `run` | code was changed after the last time the tests ran, in a session that has run a command; a comment alone does not count | the commands the session ran | on |

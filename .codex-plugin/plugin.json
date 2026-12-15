@@ -1,7 +1,7 @@
 {
   "name": "ockham",
-  "version": "0.2.0",
-  "description": "Find shared JavaScript and TypeScript helpers, spot repeated fixes and review agent edits in Claude Code and Codex.",
+  "version": "0.3.0",
+  "description": "Catch incomplete fixes and spot shared helpers reimplemented inline in JavaScript and TypeScript. For Claude Code and Codex.",
   "author": {
     "name": "Octonove",
     "url": "https://github.com/Octonove"
