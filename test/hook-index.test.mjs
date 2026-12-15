@@ -232,3 +232,15 @@ test('a hook that is given nonsense, or nothing to say, prints nothing and exits
     assert.equal(result.stdout, '', name);
   }
 });
+
+test('only an in-scope write can trigger a reuse note, even for a new file', () => {
+  const { root, env } = project();
+  const note = (file_path) => writeContext({ cwd: root, session_id: 'scope', tool_name: 'Write',
+    tool_input: { file_path, content: 'export function slugify(text) {}' } }, env);
+  mkdirSync(join(root, 'child', '.git'), { recursive: true });
+  writeFileSync(join(root, '.ockhamignore'), 'src/archive/\n');
+  for (const file of ['../other.js', 'child/new.js', 'src/archive/new.js', 'backups/helper.js', 'dist/index.js', 'file.min.js']) {
+    assert.equal(note(file), '', file);
+  }
+  assert.match(note('src/new.js'), /src\/lib\/text.js/);
+});

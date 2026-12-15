@@ -1,11 +1,12 @@
 # Ockham
 
-**The smallest change that works, checked.**
+[Español](README.es.md) · [Install](#install) · [Project scope](#project-scope) · [Benchmark](#the-benchmark) · [Invokard](https://invokard.com/tools/ockham)
 
-Ockham makes a coding agent write only the code a task needs, reuse what the codebase already has, and check what it wrote before it says "done". For Claude Code and Codex.
+**Fix the second copy of the bug, too.** A rounding fix in a price label does little good if the checkout still uses the old calculation. Ockham points Claude Code and Codex to the other file and line while the agent edits. It can also flag a new helper that looks like one the project already exports.
 
-> **Status: in development. Phases 0 to 3 of 9 are done: the foundations, the benchmark, the rules ([docs/rules.md](docs/rules.md)) and the index ([docs/index.md](docs/index.md)). Phase 4, the checks at the end of a task, is built and measured ([docs/checks.md](docs/checks.md)) and waits for its owner to close it.**
-> Installed as a plugin in Claude Code or in Codex, Ockham today gives a session its rules when it starts, with a list of what the project already has; tells it where the other copy is when it replaces a line that another file has too; looks once at what the task leaves behind when the agent means to finish, and says so if something is missing; and gives every subagent a compact copy of the rules. The rule of the project is that no rule or mechanism ships before a measurement says it helps, so the benchmark came first.
+**0.2.0** · JavaScript and TypeScript · MIT · Node.js 20+ · No runtime packages
+
+Open a folder with several checkouts? The local index now keeps them separate. See [what is excluded](#project-scope), or run [the local diagnostic](#inspect-your-settings) before enabling hooks.
 
 ![One ticket given to a coding agent without Ockham and with it](docs/demo/points.svg)
 
@@ -35,39 +36,54 @@ codex plugin add ockham@ockham
 
 Codex runs the hooks of a plugin only once you have looked at them and trusted them: in the desktop app under **Settings › Hooks**, in the terminal with `/hooks`. Until then Ockham is installed and does nothing. Codex writes files with `apply_patch`, one patch for any number of files, and Ockham reads each patch file by file, as if it were Claude Code's calls ([D22](docs/decisions.md)). A file Codex writes with a shell command instead is not seen, as a file Claude Code writes with Bash is not, and Codex does that more often. `codex plugin marketplace upgrade ockham` fetches the latest commit; a changed hook has to be trusted again.
 
-**Writing tests is on as shipped, and you choose whether to keep it.** A test is a small piece of code kept in your project: it runs your code on a known case and checks the result, every time the tests run, so if a later change breaks that logic, it fails and says what broke.
+## Inspect your settings
 
-- **On** (as it ships): when a change touches money, reading data, validation or security, or fixes a bug, the agent adds or extends a test, and before it finishes Ockham checks that it did. Better: that change stays guarded from then on; in the benchmark nine sessions in ten that needed a test left one. Worse: a session costs about a third more and takes longer.
-- **Off** (`OCKHAM_TESTS=off`): a session costs about a quarter less, and the change itself comes out as well: it passes the same hidden checks ([D24](docs/decisions.md)). Worse: those changes are mostly left without a test, so if a later change breaks them, nothing says so. Ockham still asks for the tests the project already has to be run.
+From a clone, run these with Node.js. They work without a model, account or API key.
 
-Until you choose, every session says so, in a notice for you that the model never sees. To turn the tests off, in Claude Code put `"env": { "OCKHAM_TESTS": "off" }` in `~/.claude/settings.json`, or in a project's `.claude/settings.local.json` for that project alone; in Codex, set it as an environment variable. `OCKHAM_TESTS=on` keeps them and quiets the notice.
+~~~sh
+node bin/ockham.mjs doctor
+node bin/ockham.mjs index .
+node bin/ockham.mjs find "shared helper"
+~~~
 
-It is still in development (see the status above).
+**doctor** reads this process’s environment without building an index. Check hook approval separately in your client. **index** refreshes a local cache and previews the session’s index context. **find** searches names and descriptions in the current folder. Run these from the project you want to inspect, using the full path to the script if needed.
 
-## Why
-
-A prompt can ask an agent to keep things small. It cannot tell whether the agent did, it cannot show the agent what already exists at the moment it is about to write, and it forgets everything when the session ends.
-
-Ockham keeps the prompt and adds what a prompt cannot do:
-
-| Layer | What it does |
+| Goal | Environment setting |
 |---|---|
-| **Rules** | A short ruleset, written from scratch and tuned one change at a time against the benchmark. |
-| **Context** | Before the agent creates a function or a file, Ockham looks it up in an index of the project and says: this already exists, here. Between sessions it remembers the project's conventions, decisions and deferred shortcuts. |
-| **Checks** | When the task ends, Ockham looks at what was actually written: a new dependency, a copy of an existing helper, risky logic left without a test, validation that disappeared. If something is wrong, the agent fixes it before it answers. |
+| Keep early guidance and suppress all end checks | `OCKHAM_CHECKS=off` |
+| Only check dependencies and missed copies at the end | `OCKHAM_CHECKS=deps,copy` |
+| Keep the index but mute notes during writes | `OCKHAM_NOTES=off` |
+| Keep the rules and turn off hook indexing | `OCKHAM_INDEX=off` |
+| Omit the rule asking for new tests and its associated check | `OCKHAM_TESTS=off` |
+| Use Spanish guidance | `OCKHAM_LANG=es` |
+
+Set these in the environment that starts the client and open a fresh session. The default asks for tests and checks edits at the end. Disabling test guidance still allows other end checks, including whether the test suite ran. A command that looks like a test run is evidence of an attempt only. Inspect the result.
+
+## Project scope
+
+The index starts at the project folder supplied by the host. It skips nested Git repositories (including worktree files), symbolic links, build output, hidden folders, `backups/` and dated folders such as `_bak-20261012-prices/`. Open a nested repository as its own project to review it. Ordinary workspace packages stay in scope.
+
+Create an optional `.ockhamignore` at that root to omit generated or archived source files from the index, write notes and file snapshots.
+
+~~~text
+# At any depth
+generated/
+# Only under this root
+/archive/
+src/legacy/prices.ts
+~~~
+
+Use one literal path per line. A bare name matches at any depth. A leading slash or a path with multiple components anchors it to the root. Both slash styles work. Whitespace at the edges and comment lines are ignored. No globs or negation. Use a regular UTF-8 file up to 64 KiB. Changes apply on the next refresh. This is a scope filter, not an access control mechanism. The root package dependency check is separate.
+
+**Local data.** The cache holds the index, a journal of findings and temporary task data including prompt excerpts and pre-edit source for tracked writes. Set `OCKHAM_CACHE_DIR` to choose its location. A completed check removes the task snapshot. Interrupted sessions can leave temporary data until later cleanup.
 
 ## How it works
 
-Four moments in every task:
+1. **Session start.** The agent receives the rules, examples of shared helpers and test locations.
+2. **Before an edit.** For supported write calls Ockham looks for exported names or repeated lines. Verify that a suggested helper has the right behavior. Code written through a shell can bypass these file events.
+3. **At the end.** Optional checks can ask the agent to take a second look once. They do not execute your tests, prove correctness or guarantee a fix.
 
-1. **The session starts.** Ockham loads its rules and what it remembers about the project.
-2. **Before code is written.** It warns if something similar already exists.
-3. **The task ends.** It checks what was written.
-4. **Afterwards.** It records cost, shortcuts and what was learned.
-
-Steps 2 and 3 are what a prompt alone cannot do.
-
-The picture at the top is step 2, replayed from recorded sessions, and the one further down is step 3. The other steps will be recorded from the working tool as their phases land. Nothing shown here will be a mock-up.
+The results below are historical measurements on the named fixtures and configurations. They are not forecasts of cost or accuracy for your project or a new benchmark of this release.
 
 ## What exists today
 
@@ -157,7 +173,7 @@ What that says:
 - **The note about a copy works where a program can see the copy.** In every run so far it went to 70 sessions, all on tasks where a bug is written twice, and all 70 fixed both places. One of those tasks is the one no wording of a rule could move.
 - **It sees a line that is written twice, with the same names or with others.** It does not see a fix that only adds to the line, or the same number in another call: of the 87 sessions saved that left a place unfixed, it would point 77.
 - **The index does not make a session cheaper. It makes it shorter.** The same cost as the rules alone on the nine tasks, a twentieth less on the six, and on those a sixth less time. A shorter list and no list at all were tried, and cost the same: what the text saves on every call, the agent spends on more calls.
-- **What costs is the tests.** Without the rule that asks for one, a session costs a quarter less and passes the same hidden checks: a change that works then costs what it costs with no tool, and nearly every session produces one, where one in five did not. It shipped off in 0.1.0 to 0.1.2 and ships on again since 0.1.3, by the owner's decision; `OCKHAM_TESTS=off` leaves it out ([D24](docs/decisions.md)). Every measurement on this page was made with it on.
+- **What costs is the tests.** Without the rule that asks for one, a session costs a quarter less and passes the same hidden checks: a change that works then costs what it costs with no tool, and nearly every session produces one, where one in five did not. It shipped off in 0.1.0 to 0.1.2 and ships on again since 0.1.3. `OCKHAM_TESTS=off` leaves it out ([D24](docs/decisions.md)). Every measurement on this page was made with it on.
 - **No false warning so far**, in 546 sessions with the index.
 - **And one task nothing helps on.** A redirect after sign-in that three sessions of five leave open to another site, with the rules or without.
 

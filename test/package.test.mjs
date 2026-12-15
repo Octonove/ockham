@@ -97,6 +97,11 @@ test('the CLI indexes a folder and finds what it has for a request', async () =>
     assert.match(lines[1], /^2 file\(s\) read in \d+ ms\. The index is kept in /);
     assert.match(lines[2], /- slugify\(text\) in src\/lib\/text\.js - Turn any text into an identifier for URLs\./);
 
+    lines.length = 0;
+    writeFileSync(join(root, 'items.test.js'), "import { test } from 'node:test';\ntest('item', () => {});");
+    assert.equal(await main(['index', root], out, { ...env, OCKHAM_LANG: 'es', OCKHAM_TESTS: 'off' }), 0);
+    assert.match(lines[2], /lo que este proyecto ya tiene/);
+    assert.doesNotMatch(lines[2], /items\.test/);
     process.chdir(root);
     lines.length = 0;
     assert.equal(await main(['find', 'identifier', 'for', 'the', 'URLs', 'of', 'a', 'text'], out, env), 0);
@@ -109,4 +114,13 @@ test('the CLI indexes a folder and finds what it has for a request', async () =>
     process.chdir(here);
     rmSync(base, { recursive: true, force: true, maxRetries: 3 });
   }
+});
+
+test('doctor reads switches without leaking arbitrary values or claiming host activation', async () => {
+  const lines = [];
+  assert.equal(await main(['doctor'], (line) => lines.push(line), { OCKHAM_CHECKS: ' OFF ', OCKHAM_INDEX: 'off', OCKHAM_LIST: 'private-value' }), 0);
+  assert.match(lines.join('\n'), /End checks: off/);
+  assert.match(lines.join('\n'), /Index: off/);
+  assert.doesNotMatch(lines.join('\n'), /private-value/);
+  assert.equal(await main(['index', 'package.json'], () => {}), 1);
 });

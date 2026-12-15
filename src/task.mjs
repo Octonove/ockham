@@ -7,10 +7,10 @@
 // failure is swallowed, and a task with no ledger is simply not checked.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join } from 'node:path';
 
 import { checksOn, dependencies, findings, findingsText } from './checks.mjs';
-import { isTest, SOURCE } from './index/scan.mjs';
+import { isTest, sourcePath } from './index/scan.mjs';
 import { cacheDir, refresh } from './index/store.mjs';
 import { record, tell, told } from './journal.mjs';
 import { indexOn, language, projectRoot } from './project.mjs';
@@ -95,12 +95,12 @@ export function taskWrites(input, env) {
   const root = checksOn(env).length ? projectRoot(input, env) : null;
   const target = input.tool_input?.file_path;
   if (!root || typeof target !== 'string') return;
-  const file = relative(root, isAbsolute(target) ? target : resolve(root, target)).replace(/\\/g, '/');
-  if (file.startsWith('..')) return;
+  const file = sourcePath(root, target);
+  if (!file) return;
   let dir = taskDir(input.session_id, env);
   const task = readTask(dir);
   // A host that sends no event for a request, or a request whose event was lost: the task starts here.
-  if (!task || (input.prompt_id && task.task && task.task !== input.prompt_id)) dir = open(input, env, root, '');
+  if (!task || task.root !== root || (input.prompt_id && task.task && task.task !== input.prompt_id)) dir = open(input, env, root, '');
   /** @type {string | null} */
   let before = null;
   try {
@@ -115,7 +115,7 @@ export function taskWrites(input, env) {
   } catch {
     // already put aside
   }
-  if (SOURCE.test(file) && !isTest(file)) mark(dir, 'wrote');
+  if (!isTest(file)) mark(dir, 'wrote');
 }
 
 // A command that speaks of tests runs them, unless all it does is look at files or move them.
@@ -147,9 +147,10 @@ export function runsTests(command, script = '') {
  */
 export function taskRuns(input, env) {
   if (!checksOn(env).length || input.tool_name !== 'Bash') return;
-  if (!told(input.session_id, env).has('shell')) tell(input.session_id, ['shell'], env);
   const dir = taskDir(input.session_id, env);
   const task = readTask(dir);
+  if (task?.task && input.prompt_id && input.prompt_id !== task.task) return;
+  if (!told(input.session_id, env).has('shell')) tell(input.session_id, ['shell'], env);
   if (!task) return;
   let script = '';
   try {
@@ -172,13 +173,13 @@ export function taskEnds(input, env) {
   if (!checksOn(env).length) return '';
   const dir = taskDir(input.session_id, env);
   const task = readTask(dir);
-  if (!task) return '';
+  if (!task || (task.task && input.prompt_id && input.prompt_id !== task.task)) return '';
   /** @type {Map<string, string | null>} */
   const before = new Map();
   for (const name of existsSync(join(dir, 'files')) ? readdirSync(join(dir, 'files')) : []) {
     try {
       const kept = JSON.parse(readFileSync(join(dir, 'files', name), 'utf8'));
-      before.set(kept.file, kept.before);
+      if (sourcePath(task.root, kept.file) === kept.file) before.set(kept.file, kept.before);
     } catch {
       // half written by a hook that was cut short: that file is not checked
     }

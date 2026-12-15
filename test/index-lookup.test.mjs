@@ -198,3 +198,35 @@ test('where the tests are, and what they are written with', () => {
   assert.equal(testFacts(refresh(none.root, { env: none.env }).index), null);
   assert.equal(testsText(refresh(none.root, { env: none.env }).index), '');
 });
+
+test('a checkout has its own scope, even when .git is a worktree file', () => {
+  const { root } = project({
+    '.git/config': '', 'src/alive.ts': '', 'packages/lib/index.js': '',
+    'archive/.git/config': '', 'archive/same.ts': '', 'link/.git': 'gitdir: elsewhere', 'link/copy.js': '',
+    'copies/_bak-20261012-prices/lib.js': '', 'project/backups/lib.js': '', 'src/backupService.ts': '',
+  });
+  assert.deepEqual(sourceFiles(root).files, ['packages/lib/index.js', 'src/alive.ts', 'src/backupService.ts']);
+  assert.deepEqual(sourceFiles(join(root, 'archive')).files, ['same.ts']);
+  assert.equal(sourceFiles(root, { maxFiles: 3 }).truncated, false);
+});
+
+test('changing scope drops cached helpers and repairs both directions of import resolution', () => {
+  const { root, env } = project({ ...SHOP, 'source files/retired.js': '', 'src/autogen/written.ts': '' });
+  const file = join(root, '.ockhamignore');
+  const imports = () => refresh(root, { env, budgetMs: 5000 }).index.files['src/catalog/products.js'].imports;
+  assert.deepEqual(imports(), ['src/lib/text.js']);
+  writeFileSync(file, '\uFEFF # local folders\r\n  /src\\lib\\text.js  \r\nsource files/\r\nautogen/\r\n\r\n');
+  assert.deepEqual(imports(), []);
+  const files = Object.keys(loadIndex(root, env)?.files ?? {});
+  assert.equal(files.length, 7);
+  assert.ok(files.every((f) => !/text\.js|retired|written/.test(f)));
+  writeFileSync(file, '');
+  assert.deepEqual(imports(), ['src/lib/text.js']);
+});
+
+test('a source file appearing later can satisfy an unchanged import', () => {
+  const { root, env } = project({ 'index.ts': "import { go } from './run.cjs';\n" });
+  refresh(root, { env });
+  writeFileSync(join(root, 'run.cts'), 'export function go() {}');
+  assert.deepEqual(refresh(root, { env }).index.files['index.ts'].imports, ['run.cts']);
+});

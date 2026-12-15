@@ -203,10 +203,14 @@ test('in Codex the hooks do the same from end to end: turn_id names the request 
   writeFileSync(join(root, 'src/prices/shelf.js'), ROUNDED);
   const shell = await runHook('post-shell', { ...turn, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'git diff' } }, env);
   assert.equal(shell.stdout, '');
+  const stale = await runHook('stop', { ...turn, turn_id: 'prior', hook_event_name: 'Stop' }, env);
+  assert.equal(stale.stdout, '');
+  await runHook('post-shell', { ...turn, turn_id: 'prior', tool_name: 'Bash', tool_input: { command: 'npm test' } }, env);
   const stop = await runHook('stop', { ...turn, hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Fixed the shelf price.' }, env);
   const answer = JSON.parse(stop.stdout);
   assert.equal(answer.decision, 'block');
   assert.match(answer.reason, /src\/prices\/quote\.js:4/);
+  assert.match(answer.reason, /Run them before you finish/);
   const again = await runHook('stop', { ...turn, hook_event_name: 'Stop', stop_hook_active: true }, env);
   assert.equal(again.stdout, '');
 });
@@ -219,4 +223,25 @@ test('a stop hook that is given nothing it can read lets the agent stop', async 
     assert.equal(stop.stdout, '');
   }
   assert.equal(readFileSync(fileURLToPath(new URL('../hooks/hooks.json', import.meta.url)), 'utf8').includes('"Stop"'), true);
+});
+
+test('the ledger ignores excluded writes and rechecks scope when the task ends', () => {
+  const { root, env, session, write, ledger } = project();
+  taskStarts(session, env);
+  write('backups/old.js', FILES['src/prices/quote.js']);
+  write('notes.md', 'a note');
+  assert.deepEqual(readdirSync(join(ledger, 'files')), []);
+  write('src/prices/shelf.js', ROUNDED);
+  writeFileSync(join(root, '.ockhamignore'), 'src/prices/shelf.js\n');
+  assert.equal(taskEnds(session, env), '');
+  assert.equal(existsSync(ledger), false);
+});
+
+test('a stop from a different turn cannot consume the active ledger', () => {
+  const { env, session, write, ledger } = project();
+  taskStarts({ ...session, prompt_id: 'current' }, env);
+  write('src/prices/shelf.js', ROUNDED);
+  assert.equal(taskEnds({ ...session, prompt_id: 'older' }, env), '');
+  assert.ok(existsSync(ledger));
+  assert.match(taskEnds({ ...session, prompt_id: 'current' }, env), /quote\.js/);
 });

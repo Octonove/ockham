@@ -2,12 +2,12 @@
 // Three moments, one for each hook that calls in here.
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, parse, relative, resolve } from 'node:path';
+import { join, parse, resolve } from 'node:path';
 
 import { copiesOf } from './index/copies.mjs';
 import { definitionsIn, digest, hintsFor, twinsOf } from './index/lookup.mjs';
 import { copiesText, describe, digestText, hintText, testsText, twinText } from './index/say.mjs';
-import { isTest, SOURCE } from './index/scan.mjs';
+import { isTest, sourcePath } from './index/scan.mjs';
 import { refresh } from './index/store.mjs';
 import { record, tell, told } from './journal.mjs';
 import { testsOn } from './session.mjs';
@@ -131,12 +131,21 @@ export function sharedContext(input, env) {
   const root = indexOn(env) ? projectRoot(input, env) : null;
   if (!root) return '';
   const { index } = refresh(root, { env, budgetMs: 1500 });
+  return indexContext(index, env, input);
+}
+
+/** @param {import('./index/store.mjs').Index} index
+ * @param {Record<string, string | undefined>} env
+ * @param {Record<string, any>} [input] Pass the session only when delivering the context to a hook. */
+export function indexContext(index, env, input) {
+  if (!indexOn(env)) return '';
+  const root = index.root;
   const list = listFormat(env);
   const shared = list === 'off' ? '' : digestText(index, language(env), list);
   // Where the tests are is part of the part about tests: left out with OCKHAM_TESTS=off.
   const wanted = switched(env, 'OCKHAM_FACTS', FACTS_BY_DEFAULT) && testsOn(env);
   const tests = wanted ? testsText(index, { script: testScript(root), head: (file) => headOf(root, file), language: language(env) }) : '';
-  if (shared || tests) record({ event: 'shared', root, session: input.session_id, list, helpers: shared ? digest(index).length : 0, tests: Boolean(tests) }, env);
+  if (input && (shared || tests)) record({ event: 'shared', root, session: input.session_id, list, helpers: shared ? digest(index).length : 0, tests: Boolean(tests) }, env);
   return [shared, tests].filter(Boolean).join('\n\n');
 }
 
@@ -191,8 +200,8 @@ export function writeContext(input, env) {
   const root = notesOn(env) ? projectRoot(input, env) : null;
   const target = input.tool_input?.file_path;
   if (!root || typeof target !== 'string') return '';
-  const file = relative(root, isAbsolute(target) ? target : resolve(root, target)).replace(/\\/g, '/');
-  if (file.startsWith('..') || !SOURCE.test(file) || isTest(file)) return '';
+  const file = sourcePath(root, target);
+  if (!file || isTest(file)) return '';
 
   const { index } = refresh(root, { env, budgetMs: 200 });
   const seen = told(input.session_id, env);

@@ -11,9 +11,10 @@ import { namesIn } from './copies.mjs';
 import { extract } from './extract.mjs';
 import { isTest, sourceFiles } from './scan.mjs';
 
-export const VERSION = 2;
+export const VERSION = 3;
 const MAX_BYTES = 300_000;                                    // a source file larger than this was not written by hand
-const TRY = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '/index.js', '/index.mjs', '/index.ts'];
+const EXT = ['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.mts', '.cts'];
+const TRY = ['', ...EXT, ...EXT.map((ext) => '/index' + ext)];
 
 /**
  * @typedef {object} FileEntry
@@ -21,6 +22,7 @@ const TRY = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '/index.js', '/in
  * @property {number} size
  * @property {boolean} test
  * @property {import('./extract.mjs').Sym[]} symbols
+ * @property {string[]} specs     relative imports, kept to resolve when another file enters or leaves the project
  * @property {string[]} imports   the project files this one imports, as paths from the root
  * @property {string[]} uses      the packages it imports, by name
  * @property {string[]} names     the names it uses, to tell which files can hold a copy of a line
@@ -97,6 +99,8 @@ function resolveImport(from, spec, known) {
   const base = posix.normalize(posix.join(posix.dirname(from), spec));
   for (const ending of TRY) if (known.has(base + ending)) return base + ending;
   // "./x.js" written in a TypeScript file means x.ts
+  const typed = base.replace(/\.([cm]?)js(x?)$/, '.$1ts$2');
+  if (known.has(typed)) return typed;
   const bare = base.replace(/\.[cm]?js$/, '');
   for (const ending of ['.ts', '.tsx', '.mts']) if (known.has(bare + ending)) return bare + ending;
   return null;
@@ -125,7 +129,7 @@ export function refresh(root, { env = process.env, budgetMs = 400 } = {}) {
   const started = Date.now();
   /** @type {Index} */
   const index = loadIndex(root, env) ?? { version: VERSION, root, complete: false, files: {} };
-  const { files } = sourceFiles(root);
+  const { files, truncated } = sourceFiles(root);
   const known = new Set(files);
   let changed = 0;
   for (const rel of Object.keys(index.files)) {
@@ -134,9 +138,9 @@ export function refresh(root, { env = process.env, budgetMs = 400 } = {}) {
       changed++;
     }
   }
-  let complete = true;
-  /** @type {Record<string, string[]>} */
-  const written = {};
+  let complete = !truncated;
+  let membershipChanged = changed > 0;
+  const updated = [];
   for (let at = 0; at < files.length; at++) {
     if (at % 20 === 0 && Date.now() - started > budgetMs) {
       complete = false;
@@ -164,12 +168,15 @@ export function refresh(root, { env = process.env, budgetMs = 400 } = {}) {
       }
     }
     const uses = /** @type {string[]} */ ([...new Set(found.imports.map(packageOf).filter((name) => name !== null))]);
-    index.files[rel] = { mtimeMs: stat.mtimeMs, size: stat.size, test: isTest(rel), symbols: found.symbols, imports: [], uses, names };
-    written[rel] = found.imports;
+    if (!entry) membershipChanged = true;
+    const specs = found.imports.filter((spec) => spec.startsWith('.'));
+    index.files[rel] = { specs, mtimeMs: stat.mtimeMs, size: stat.size, test: isTest(rel), symbols: found.symbols, imports: [], uses, names };
+    updated.push(rel);
     changed++;
   }
-  for (const [rel, specs] of Object.entries(written)) {
-    index.files[rel].imports = [...new Set(specs.map((spec) => resolveImport(rel, spec, known)).filter((target) => target !== null))];
+  for (const rel of membershipChanged ? Object.keys(index.files) : updated) {
+    const entry = index.files[rel];
+    entry.imports = [...new Set(entry.specs.map((spec) => resolveImport(rel, spec, known)).filter((target) => target !== null))];
   }
   const wasComplete = index.complete;
   index.complete = complete;
