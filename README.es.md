@@ -1,6 +1,6 @@
 # Ockham
 
-[English](README.md) · [Ver el ejemplo en Invokard](https://invokard.com/es/tools/ockham) · [Pruebas y resultados](README.md#the-benchmark)
+[English](README.md) · [Ver el ejemplo en Nomteck](https://nomteck.com/es/tools/ockham) · [Pruebas y resultados](README.md#the-benchmark)
 
 **Si arreglas un cálculo en la ficha de producto, ¿qué pasa con el carrito?** Ockham busca otras líneas donde se repite el cálculo y avisa al agente mientras edita. También le enseña las funciones que ya comparten los archivos del proyecto para que pueda reutilizarlas.
 
