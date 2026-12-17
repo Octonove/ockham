@@ -1,6 +1,6 @@
 # Ockham
 
-[Español](README.es.md) · [Install](#install) · [Project scope](#project-scope) · [Benchmark](#the-benchmark) · [Invokard](https://invokard.com/tools/ockham)
+[Español](README.es.md) · [Install](#install) · [Project scope](#project-scope) · [Benchmark](#the-benchmark) · [Nomteck](https://nomteck.com/tools/ockham)
 
 **Fix the second copy of the bug, too.** A rounding fix in a price label does little good if the checkout still uses the old calculation. Ockham points Claude Code and Codex to the other file and line while the agent edits. It can also flag a new helper that looks like one the project already exports.
 
